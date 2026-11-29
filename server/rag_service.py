@@ -7,33 +7,35 @@ from vector_store import retrieve_relevant_chunks
 
 
 def answer_question(question: str) -> dict[str, Any]:
-    """
-    Run the RAG workflow for a user question.
+  """Run the RAG workflow for a user question."""
 
-    This function should:
-    1. Retrieve relevant chunks.
-    2. Build a prompt from the question and retrieved context.
-    3. Send the prompt to the model service.
-    4. Return the generated answer and supporting sources.
-    """
-    chunks = retrieve_relevant_chunks(question, top_k=Config.TOP_K)
+  chunks = retrieve_relevant_chunks(question, top_k=Config.TOP_K)
+  
+  fallback = (
+    'I do not have enough information from '
+    'the provided knowledge base to answer that question.'
+  )
+  
+  metadata = {
+    'model': Config.GENERATION_MODEL,
+    'retrieved_chunks': len(chunks)
+  }
 
-    if not chunks:
-        return {
-            "answer": (
-                "I could not find enough relevant information in the provided "
-                "knowledge base to answer that question."
-            ),
-            "sources": [],
-        }
-
-    prompt = build_prompt(question, chunks)
-    answer = call_generation_model(prompt)
-
+  if not chunks:
     return {
-        "answer": answer,
-        "sources": format_sources(chunks),
+      'answer': fallback,
+      'sources': [],
+      'metadata': metadata
     }
+
+  prompt = build_prompt(question, chunks)
+  answer = call_generation_model(prompt)
+
+  return {
+    'answer': answer or fallback,
+    'sources': format_sources(chunks) if answer else [],
+    'metadata': metadata
+}
 
 
 def build_prompt(question: str, chunks: list[dict[str, Any]]) -> str:
@@ -59,7 +61,8 @@ def build_prompt(question: str, chunks: list[dict[str, Any]]) -> str:
 You are a helpful internal knowledge assistant.
 
 Use only the provided context to answer the user's question.
-If the context does not contain enough information, say that you do not have enough information from the knowledge base.
+If the context does not contain enough information, respond with:
+"I do not have enough information from the provided knowledge base to answer that question."
 
 Keep the answer clear and practical.
 Do not invent policies, steps, or facts that are not supported by the context.
@@ -75,31 +78,23 @@ Answer:
 
 
 def call_generation_model(prompt: str) -> str:
-    """
-    Send the final prompt to the configured generation model.
+  """Send the final prompt to the configured generation model."""
+  response = requests.post(
+    f'{Config.OLLAMA_BASE_URL}/api/generate',
+    json={
+      'model': Config.GENERATION_MODEL,
+      'prompt': prompt,
+      'stream': False,
+      'options': {
+        'temperature': Config.TEMPERATURE,
+      },
+    },
+    timeout=180,
+  )
 
-    TODO:
-    - Send a POST request to the Ollama generation endpoint.
-    - Use Config.OLLAMA_BASE_URL.
-    - Use Config.GENERATION_MODEL.
-    - Use Config.TEMPERATURE.
-    - Request a non-streaming response.
-    - Return the generated response text.
+  response.raise_for_status()
 
-    Endpoint:
-        POST {OLLAMA_BASE_URL}/api/generate
-
-    Example request body:
-        {
-            "model": Config.GENERATION_MODEL,
-            "prompt": prompt,
-            "stream": False,
-            "options": {
-                "temperature": Config.TEMPERATURE
-            }
-        }
-    """
-    raise NotImplementedError("TODO: Call the configured generation model.")
+  return response.json()['response'].strip()
 
 
 def format_sources(chunks: list[dict[str, Any]]) -> list[dict[str, Any]]:
